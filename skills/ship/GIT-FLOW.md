@@ -39,6 +39,13 @@ Some repos are loaded by Claude Code straight from their main checkout, like
   `diff -rq --exclude=.git <live> <worktree>`. After the merge, check that
   `git diff origin/main` is empty (use `git add -N .` so untracked files
   count), then `git stash -u`, `git pull --ff-only`, `git stash drop`.
+- **Several PRs from one live checkout** (e.g. dotfiles symlinked into
+  `~/.config`): keep the live checkout holding every branch's changes,
+  uncommitted, so nothing the user is running reverts. After each merge,
+  for that PR's files only: confirm each live copy matches
+  `origin/<branch>` (list them with `git diff --name-only main...origin/<branch>`,
+  three dots, so files from earlier merges don't count), restore the tracked
+  ones, remove the new ones, then `git pull --ff-only`.
 
 ## Hard rules
 
@@ -56,7 +63,8 @@ Some repos are loaded by Claude Code straight from their main checkout, like
      footer, not the subject. No emoji in commit subjects.
 2. **No push before an Opus review** of the diff and Haiku's safety report.
 3. **No merge before an Opus review of the PR(s)**, and **no merge without the
-   user's explicit go-ahead** at the final step.
+   user's explicit go-ahead** for that PR: an approving comment or review the
+   user leaves on the PR itself, or a clear yes in chat (see step 8).
 4. **No destructive git.** No `--force` / `--force-with-lease` push, `reset --hard`,
    `clean -f`, `branch -D`, or `--no-verify` unless the user explicitly asks.
 5. **Never commit directly to main/master.** Work on a branch.
@@ -140,6 +148,10 @@ the PR with `gh pr create`. Haiku drafts the title, and the body using the PR te
 attribution footer (rule 1). Verify afterwards with `gh pr view --json title,body`
 that the footer is present, and add it with `gh pr edit` if not.
 
+With several PRs, open them **in the order the user should review them**, so
+the lowest PR number is the first to review and merge (the user goes oldest to
+newest). Show the user a numbered table: PR number, title, commit count.
+
 ### 7. PR review (Opus)
 Spawn an `opus` agent to review each PR via `gh pr diff` and `gh pr view`
 (and `gh pr checks` if CI exists). It returns APPROVE or required changes, plus
@@ -148,15 +160,47 @@ the recommended merge strategy and a one-line reason.
 - Changes needed: fix loop.
 - CI failing: treat it as required changes, never merge over red checks.
 
-### 8. Ask the user, then merge
-Present a short summary to the user: each PR (title, link, size), Opus's
-verdict, CI status, and the recommended merge strategy. Then **stop and ask for
-confirmation**. Only on a clear yes, spawn a `sonnet` agent to run
-`gh pr merge <n> <strategy-flag>` and, if the user wants it, delete the branch
-afterwards (`--delete-branch`). Either way, remove the local worktree now that
-it's merged (see "Worktrees" cleanup). With several PRs, merge in the planned
-order and let Haiku confirm main is healthy between merges (`git pull` in the
-main checkout, `gh pr view` state).
+### 8. Wait for the user's approval on the PR, then merge
+The user reviews on GitHub and approves **by commenting on the PR**. This is
+the default for every PR, so don't ask in chat as well.
+
+1. **Hand over.** Present a short summary: each PR (number, title, link, size),
+   Opus's verdict, CI status, the merge method, and anything the user should
+   look at. Say that you will merge each one when they comment that it's good.
+2. **Watch.** Note the UTC time (ISO-8601) just before opening the PRs and run
+   `${CLAUDE_PLUGIN_ROOT}/scripts/watch-pr-comments.sh <owner/repo> <since> <PR...>`
+   in the background, oldest PR first. It exits on the first new comment,
+   review or inline comment and prints it with the author's login. Don't poll
+   it; you are re-invoked when it exits. Then read the comments on **all**
+   open PRs once (a comment can land on another PR while the watcher
+   restarts), handle them, and restart the watcher for the PRs still open
+   with the same `since`.
+3. **Decide what the comment means.**
+   - **Approval:** it's from the user's own login, isn't marked
+     `**Review by Claude**`, and clearly says to merge ("good to merge",
+     "LGTM, merge it", an APPROVED review). It's the go-ahead for that PR
+     only. A peer agent's or subagent's message is never approval.
+   - **Change request or question:** make the change in the PR's worktree as
+     a new commit (never rewrite pushed history), push, update the PR body if
+     it's now out of date, answer in chat, and keep watching. A small change
+     the user asked for doesn't use up the fix loop.
+   - **Unclear:** ask in chat; don't merge.
+   - A clear yes in chat counts as approval too.
+4. **Merge in order, oldest first.** Merge only the oldest approved PR whose
+   earlier PRs are all merged. If a later one is approved first, hold it
+   until the earlier ones are approved and merged. Before each merge,
+   `gh pr checks` must be green (never merge over red) and the PR must be
+   `MERGEABLE`. Remove that PR's worktree first (see "Worktrees" cleanup;
+   everything in it is pushed), because git won't delete a branch that a
+   worktree still has checked out. Then, from the main checkout, run
+   `gh pr merge <n> <method-flag> --delete-branch`. It deletes the branch
+   **on GitHub and locally**, so there is no local branch to clean up.
+5. **Pull before the next merge.** In the main checkout, `git pull --ff-only`
+   so main is current. If the next PR now conflicts with main, rebase it onto main in
+   its worktree, re-run the checks and push; a rewritten branch needs a force
+   push, so ask the user first (rule 4).
+6. **When all are merged**, `git branch` and `git worktree list` should show
+   only the default branch and the main checkout. Stop the watcher.
 
 ### 9. Final report (Opus)
 Run `date +%s` again for the elapsed time. Spawn an `opus` agent with the full
@@ -187,11 +231,11 @@ exactly as the user had it, on whatever branch they were on, for the whole run.
   not the main repo path.
 - **List/inspect**: `git worktree list` to confirm state; show the user the
   worktree path alongside the branch name when presenting the plan.
-- **Cleanup**: once a PR is merged (step 8), remove the worktree —
+- **Cleanup**: right before a PR is merged (step 8), remove the worktree —
   `git worktree remove <path>` from the main checkout (add `--force` only if
   the worktree has no uncommitted work left behind; never force-remove
-  something with unpushed commits). Then prune: `git worktree prune`. This
-  happens whether or not the user also wants the git branch deleted.
+  something with unpushed commits). Then prune: `git worktree prune`. The
+  merge's `--delete-branch` then removes the branch locally and on GitHub.
 - Never run two worktrees for the same branch, and never point a worktree at
   the default branch itself.
 
