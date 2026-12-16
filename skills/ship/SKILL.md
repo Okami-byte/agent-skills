@@ -1,6 +1,6 @@
 ---
 name: ship
-description: Take changes from the working tree to main and, when asked, out to a running system. Covers the change gate (blast radius, one-way vs two-way door, rollback plan), commit, push, PR, review, merge, deploy and checking the result. Use when the user asks to commit, push, open/create/review/merge a PR, "ship this", "get this into main", deploy or roll out a change, or invokes /dev:ship.
+description: Take changes from the working tree to main and, when asked, out to a running system. Covers the change gate (blast radius, one-way vs two-way door, rollback plan), commit, push, PR (the user approves by commenting on it, then Claude merges oldest first and deletes the branch), deploy and checking the result. Use whenever work in any workflow leaves changes in a git repo that should reach main, and when the user asks to commit, push, open/create/review/merge a PR, "ship this", "get this into main", deploy or roll out a change, or invokes /dev:ship.
 argument-hint: "[what to ship]"
 ---
 
@@ -25,7 +25,7 @@ Keep the gate output short. It goes into the PR body.
 
 ## Part B. Git: commit → PR → merge
 
-Follow `GIT-FLOW.md` in this folder: three model tiers, worktrees, a safety check, an Opus review before push and before merge, attribution on everything Claude made, merge only after the user says yes, and lessons recorded in `LESSONS.md`. Every rule in it still applies.
+Follow `GIT-FLOW.md` in this folder: three model tiers, worktrees, a safety check, an Opus review before push and before merge, attribution on everything Claude made, PRs opened in review order, a watcher for the user's PR comments, merge (oldest first, branch deleted locally and on GitHub, main pulled in between) only after the user approves that PR, and lessons recorded in `LESSONS.md`. Every rule in it still applies.
 
 ### PR body template
 
