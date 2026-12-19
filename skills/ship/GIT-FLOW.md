@@ -169,12 +169,31 @@ the default for every PR, so don't ask in chat as well.
    look at. Say that you will merge each one when they comment that it's good.
 2. **Watch.** Note the UTC time (ISO-8601) just before opening the PRs and run
    `${CLAUDE_PLUGIN_ROOT}/scripts/watch-pr-comments.sh <owner/repo> <since> <PR...>`
-   in the background, oldest PR first. It exits on the first new comment,
-   review or inline comment and prints it with the author's login. Don't poll
-   it; you are re-invoked when it exits. Then read the comments on **all**
-   open PRs once (a comment can land on another PR while the watcher
-   restarts), handle them, and restart the watcher for the PRs still open
-   with the same `since`.
+   in the background, oldest PR first. Start it every time PRs are open and
+   waiting on the user, including small one-off PRs made outside a full
+   /dev:ship run; the user shouldn't have to say they commented. It exits on
+   the first new comment, review or inline comment and prints it with the
+   author's login. Don't poll it; you are re-invoked when it exits. Then read
+   the comments on **all** open PRs once (a comment can land on another PR
+   while the watcher restarts), handle them, and restart the watcher for the
+   PRs still open with the same `since`. Comments made before the watcher
+   started are caught by its first check, so it's safe to start it late.
+   - **How fast it reacts:** it waits on `gh event listen`, so a comment
+     wakes it within seconds. It also re-checks the API every 5 min
+     (`WATCH_INTERVAL`) in case an event is missed, and falls back to
+     polling at that interval where events don't work. Say this if the user
+     asks how often you check.
+   - **Timeout:** it gives up after 4h (`WATCH_TIMEOUT`), prints `timeout`
+     and exits 8. Then tell the user it stopped and that you'll check when
+     they say they've commented; don't restart it on your own.
+   - **No open PRs, no watcher.** The watcher exists only while a PR is
+     waiting on the user. As soon as the last watched PR is merged or
+     closed, stop it by its task id, and don't start one when nothing is
+     open: a background job with nothing to wait on only uses resources.
+     As a backstop, the script checks the PRs' state on every pass, drops
+     the ones merged or closed, and exits by itself (prints `no open PRs`,
+     exit 3) when none are left. Exit 3 needs no action except confirming
+     nothing else is open. Also stop it when the user approves in chat.
 3. **Decide what the comment means.**
    - **Approval:** it's from the user's own login, isn't marked
      `**Review by Claude**`, and clearly says to merge ("good to merge",
