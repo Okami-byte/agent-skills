@@ -186,8 +186,14 @@ the default for every PR, so don't ask in chat as well.
    - **Timeout:** it gives up after 4h (`WATCH_TIMEOUT`), prints `timeout`
      and exits 8. Then tell the user it stopped and that you'll check when
      they say they've commented; don't restart it on your own.
-   - Stop it (by its task id) when the PRs are merged or closed, or when
-     the user approves in chat.
+   - **No open PRs, no watcher.** The watcher exists only while a PR is
+     waiting on the user. As soon as the last watched PR is merged or
+     closed, stop it by its task id, and don't start one when nothing is
+     open: a background job with nothing to wait on only uses resources.
+     As a backstop, the script checks the PRs' state on every pass, drops
+     the ones merged or closed, and exits by itself (prints `no open PRs`,
+     exit 3) when none are left. Exit 3 needs no action except confirming
+     nothing else is open. Also stop it when the user approves in chat.
 3. **Decide what the comment means.**
    - **Approval:** it's from the user's own login, isn't marked
      `**Review by Claude**`, and clearly says to merge ("good to merge",

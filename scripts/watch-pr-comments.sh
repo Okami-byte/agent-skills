@@ -22,6 +22,11 @@
 #
 # It gives up after WATCH_TIMEOUT seconds (default 14400, 4h): it prints
 # "timeout" and exits 8, so a forgotten watcher doesn't run forever.
+#
+# It only watches PRs that are still open. Once every PR it was given has been
+# merged or closed, it prints "no open PRs" and exits 3: with nothing left to
+# wait on, it shouldn't keep running. A PR whose state can't be read (say, the
+# network is down) counts as open, so a hiccup doesn't end the watch.
 
 set -u
 
@@ -36,7 +41,7 @@ shift 2
 interval=${WATCH_INTERVAL:-300}
 timeout=${WATCH_TIMEOUT:-14400}
 skip='startswith("**Review by Claude**") | not'
-events=com.github.pull_request.comment.created.v1,com.github.pull_request.review.submitted.v1
+events=com.github.pull_request.comment.created.v1,com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1
 start=$SECONDS
 
 listeners=()
@@ -110,8 +115,23 @@ wait_for_event() {
   stop_listeners
 }
 
+# Print the PRs that are still open; unreadable ones count as open.
+open_prs() {
+  local n state
+  for n in "$@"; do
+    state=$(gh api "repos/$repo/pulls/$n" --jq .state 2>/dev/null) || state=open
+    [ "$state" = closed ] || echo "$n"
+  done
+}
+
 while :; do
   check "$@" && exit 0
+  # shellcheck disable=SC2046 # PR numbers, one per line
+  set -- $(open_prs "$@")
+  if [ $# -eq 0 ]; then
+    echo "no open PRs"
+    exit 3
+  fi
   left=$((timeout - (SECONDS - start)))
   if [ "$left" -le 0 ]; then
     echo "timeout"
